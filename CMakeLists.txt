@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(BarloGE7Pro VERSION 1.0.0)
+project(BarloGE7Pro VERSION 1.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,10 @@ target_sources(BarloGE7Pro
         Source/PluginEditor.h
         Source/GyratorEQ.h
 )
+
+if (MSVC)
+    target_compile_options(BarloGE7Pro PRIVATE /utf-8)
+endif()
 
 target_compile_definitions(BarloGE7Pro
     PUBLIC
