@@ -1,0 +1,27 @@
+name: Build Barlo GE-7 Pro (Windows 64-bit VST3)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-vst3:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (64-bit Windows)
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 Plugin
+        run: cmake --build build --config Release --target BarloGE7Pro_VST3 --parallel
+
+      - name: Upload Windows 64-bit VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BarloGE7Pro-Windows-x64-VST3
+          path: build/BarloGE7Pro_artefacts/Release/VST3
+          if-no-files-found: error
