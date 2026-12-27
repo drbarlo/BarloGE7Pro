@@ -8,11 +8,14 @@ void GE7LookAndFeel::drawLinearSlider (juce::Graphics& g,
                                        const juce::Slider::SliderStyle style,
                                        juce::Slider& slider)
 {
-    juce::ignoreUnused (minSliderPos, maxSliderPos, style, slider);
+    juce::ignoreUnused (minSliderPos, maxSliderPos, style);
 
+    // Note: JUCE passes (y) = exact +15 dB center and (y + height) = exact -15 dB center.
+    // Extending the recessed slot by 3 px past both ends frames the travel cleanly while
+    // keeping the cap's center indicator line aligned pixel-for-pixel with the dB grid.
     const float cx = static_cast<float> (x) + static_cast<float> (width) * 0.5f;
-    const float trackTop = static_cast<float> (y) + 8.0f;
-    const float trackBottom = static_cast<float> (y + height) - 8.0f;
+    const float trackTop = static_cast<float> (y) - 3.0f;
+    const float trackBottom = static_cast<float> (y + height) + 3.0f;
 
     // Recessed vertical fader slot
     g.setColour (juce::Colour (0xff0b0c0e));
@@ -21,55 +24,70 @@ void GE7LookAndFeel::drawLinearSlider (juce::Graphics& g,
     g.setColour (juce::Colour (0xff2e3238));
     g.drawRoundedRectangle (cx - 3.0f, trackTop, 6.0f, trackBottom - trackTop, 2.5f, 1.0f);
 
-    // Center detent tick (0 dB)
-    const float midY = (trackTop + trackBottom) * 0.5f;
-    g.setColour (juce::Colour (0xffb0b5be));
+    // Center detent tick (0 dB) aligned exactly to midpoint of (y .. y+height)
+    const float midY = static_cast<float> (y) + static_cast<float> (height) * 0.5f;
+    g.setColour (juce::Colour (0xffb8bec7));
     g.drawLine (cx - 12.0f, midY, cx - 5.0f, midY, 1.2f);
     g.drawLine (cx + 5.0f, midY, cx + 12.0f, midY, 1.2f);
 
-    // Boss GE-7 molded black slider cap
+    // Boss GE-7 molded black slider cap — centered EXACTLY on sliderPos
     const float capW = 24.0f;
     const float capH = 16.0f;
     const float capX = cx - capW * 0.5f;
-    const float capY = juce::jlimit (trackTop - 2.0f, trackBottom - capH + 2.0f, sliderPos - capH * 0.5f);
+    const float capY = sliderPos - capH * 0.5f;
 
     // Drop shadow
     g.setColour (juce::Colours::black.withAlpha (0.55f));
     g.fillRoundedRectangle (capX + 1.5f, capY + 2.5f, capW, capH, 2.5f);
 
     // Cap body gradient
-    juce::ColourGradient capGrad (juce::Colour (0xff3a3d42), capX, capY,
+    juce::ColourGradient capGrad (juce::Colour (0xff3c4046), capX, capY,
                                   juce::Colour (0xff17191c), capX, capY + capH, false);
     g.setGradientFill (capGrad);
     g.fillRoundedRectangle (capX, capY, capW, capH, 2.5f);
 
-    g.setColour (juce::Colour (0xff565b63));
+    g.setColour (juce::Colour (0xff5a6069));
     g.drawRoundedRectangle (capX, capY, capW, capH, 2.5f, 1.0f);
 
-    // Crisp white center indicator line on the cap
-    g.setColour (juce::Colour (0xfff4f1e6));
-    g.fillRect (capX + 2.0f, capY + capH * 0.5f - 1.1f, capW - 4.0f, 2.2f);
+    // Center indicator line on the cap (color-coded per section)
+    const auto accentHex = slider.getProperties().getWithDefault ("capLineColour", juce::String ("fff4f1e6")).toString();
+    g.setColour (juce::Colour::fromString (accentHex));
+    g.fillRect (capX + 2.0f, sliderPos - 1.1f, capW - 4.0f, 2.2f);
 }
 
 BarloGE7ProAudioProcessorEditor::BarloGE7ProAudioProcessorEditor (BarloGE7ProAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
     setLookAndFeel (&lnf);
-    setSize (470, 560);
+    setSize (576, 574);
 
     auto& apvts = audioProcessor.getAPVTS();
+
+    const juce::Colour bandCapColour  (0xfff4f1e6); // Classic Boss cream-white
+    const juce::Colour shelfCapColour (0xffffb84d); // Warm amber for 666 Hz split shelves
+    const juce::Colour levelCapColour (0xff56ccff); // Pro Mod blue for Level
 
     for (int i = 0; i < BarloGE7ProAudioProcessor::kNumBands; ++i)
     {
         auto& s = bandSliders[static_cast<size_t> (i)];
-        configureFader (s);
+        configureFader (s, bandCapColour);
         addAndMakeVisible (s);
         bandAttachments[static_cast<size_t> (i)] =
             std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
                 apvts, BarloGE7ProAudioProcessor::kBandParamIDs[static_cast<size_t> (i)], s);
     }
 
-    configureFader (levelSlider);
+    configureFader (shelfLowSlider, shelfCapColour);
+    addAndMakeVisible (shelfLowSlider);
+    shelfLowAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        apvts, "shelfLow666", shelfLowSlider);
+
+    configureFader (shelfHighSlider, shelfCapColour);
+    addAndMakeVisible (shelfHighSlider);
+    shelfHighAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        apvts, "shelfHigh666", shelfHighSlider);
+
+    configureFader (levelSlider, levelCapColour);
     addAndMakeVisible (levelSlider);
     levelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         apvts, "level", levelSlider);
@@ -107,7 +125,7 @@ BarloGE7ProAudioProcessorEditor::~BarloGE7ProAudioProcessorEditor()
     setLookAndFeel (nullptr);
 }
 
-void BarloGE7ProAudioProcessorEditor::configureFader (juce::Slider& slider)
+void BarloGE7ProAudioProcessorEditor::configureFader (juce::Slider& slider, juce::Colour capLineColour)
 {
     slider.setSliderStyle (juce::Slider::LinearVertical);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -115,6 +133,7 @@ void BarloGE7ProAudioProcessorEditor::configureFader (juce::Slider& slider)
     slider.setPopupDisplayEnabled (true, true, this);
     slider.setTextValueSuffix (" dB");
     slider.setVelocityBasedMode (false);
+    slider.getProperties().set ("capLineColour", capLineColour.toString());
 }
 
 void BarloGE7ProAudioProcessorEditor::resetAllBandsFlat()
@@ -125,6 +144,10 @@ void BarloGE7ProAudioProcessorEditor::resetAllBandsFlat()
         if (auto* p = apvts.getParameter (BarloGE7ProAudioProcessor::kBandParamIDs[static_cast<size_t> (i)]))
             p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
     }
+    if (auto* lo = apvts.getParameter ("shelfLow666"))
+        lo->setValueNotifyingHost (lo->convertTo0to1 (0.0f));
+    if (auto* hi = apvts.getParameter ("shelfHigh666"))
+        hi->setValueNotifyingHost (hi->convertTo0to1 (0.0f));
     if (auto* lvl = apvts.getParameter ("level"))
         lvl->setValueNotifyingHost (lvl->convertTo0to1 (0.0f));
 }
@@ -182,11 +205,11 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillRoundedRectangle (headerArea, 6.0f);
 
     g.setColour (juce::Colour (0xfff4f1e6));
-    g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
-    g.drawText ("DR. BARLO  GE-7 PRO", headerArea.reduced (14.0f, 0.0f), juce::Justification::centredLeft);
+    g.setFont (juce::Font (juce::FontOptions (17.5f, juce::Font::bold)));
+    g.drawText ("DR. BARLO  GE-7 PRO", headerArea.reduced (16.0f, 0.0f), juce::Justification::centredLeft);
 
     // Analog.Man Pro Mod bright blue LED in header center
-    const float ledX = static_cast<float> (getWidth()) * 0.5f + 16.0f;
+    const float ledX = static_cast<float> (getWidth()) * 0.5f + 10.0f;
     const float ledY = headerArea.getCentreY();
 
     if (ledActive)
@@ -208,15 +231,27 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
     }
 
     // Recessed dark charcoal EQ panel
-    const auto eqPanel = juce::Rectangle<float> (18.0f, 72.0f, static_cast<float> (getWidth() - 36), 278.0f);
+    const auto eqPanel = juce::Rectangle<float> (18.0f, 72.0f, static_cast<float> (getWidth() - 36), 290.0f);
     g.setColour (juce::Colour (0xff1c1e22));
     g.fillRoundedRectangle (eqPanel, 8.0f);
     g.setColour (juce::Colour (0xff3b3f47));
     g.drawRoundedRectangle (eqPanel, 8.0f, 1.5f);
 
-    // dB scale lines inside EQ panel
-    const float sliderTop = 104.0f;
-    const float sliderBottom = 304.0f;
+    // Subtle section titles inside top of EQ panel
+    g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
+    g.setColour (juce::Colour (0xff8c929d));
+    g.drawText ("7-BAND GYRATOR", 60, 82, 308, 16, juce::Justification::centred);
+
+    g.setColour (juce::Colour (0xffffb84d));
+    g.drawText ("666 Hz SHELF", shelfLowSlider.getX(), 82,
+                shelfHighSlider.getRight() - shelfLowSlider.getX(), 16, juce::Justification::centred);
+
+    g.setColour (juce::Colour (0xff56ccff));
+    g.drawText ("OUT", levelSlider.getX(), 82, levelSlider.getWidth(), 16, juce::Justification::centred);
+
+    // dB scale lines — aligned pixel-for-pixel with slider travel (sliderY + kThumbRadius .. sliderBottom - kThumbRadius)
+    const float gridTop = static_cast<float> (bandSliders[0].getY() + GE7LookAndFeel::kThumbRadius);
+    const float gridBottom = static_cast<float> (bandSliders[0].getBottom() - GE7LookAndFeel::kThumbRadius);
     const float scaleXLeft = 56.0f;
     const float scaleXRight = static_cast<float> (getWidth() - 28);
 
@@ -226,23 +261,26 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
     for (size_t i = 0; i < dbMarks.size(); ++i)
     {
         const float frac = static_cast<float> (i) / static_cast<float> (dbMarks.size() - 1);
-        const float yPos = sliderTop + 8.0f + frac * ((sliderBottom - sliderTop) - 16.0f);
+        const float yPos = gridTop + frac * (gridBottom - gridTop);
         const bool isZero = (dbMarks[i] == 0);
 
-        g.setColour (isZero ? juce::Colour (0xff7d838e) : juce::Colour (0xff33373f));
+        g.setColour (isZero ? juce::Colour (0xff838995) : juce::Colour (0xff33373f));
         g.drawHorizontalLine (static_cast<int> (std::round (yPos)), scaleXLeft, scaleXRight);
 
         g.setColour (isZero ? juce::Colour (0xfff4f1e6) : juce::Colour (0xff9da3ae));
         const juce::String txt = (dbMarks[i] > 0 ? "+" : "") + juce::String (dbMarks[i]);
-        g.drawText (txt, 22, static_cast<int> (yPos) - 7, 30, 14, juce::Justification::centredRight);
+        g.drawText (txt, 22, static_cast<int> (std::round (yPos)) - 7, 30, 14, juce::Justification::centredRight);
     }
 
-    // Vertical divider separating 7 EQ bands from Level slider
-    const float dividerX = static_cast<float> (levelSlider.getX()) - 7.0f;
+    // Vertical dividers separating: [7-Band Gyrator] | [666 Hz Split Shelf] | [Level]
+    const int div1X = bandSliders[6].getRight() + 8;
+    const int div2X = shelfHighSlider.getRight() + 8;
     g.setColour (juce::Colour (0xff4c515c));
-    g.drawVerticalLine (static_cast<int> (std::round (dividerX)), eqPanel.getY() + 14.0f, eqPanel.getBottom() - 14.0f);
+    g.drawVerticalLine (div1X, eqPanel.getY() + 14.0f, eqPanel.getBottom() - 14.0f);
+    g.drawVerticalLine (div2X, eqPanel.getY() + 14.0f, eqPanel.getBottom() - 14.0f);
 
     // Frequency labels below faders
+    const int labelY = bandSliders[0].getBottom() + 10;
     g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
     g.setColour (juce::Colour (0xfff4f1e6));
 
@@ -250,17 +288,23 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
     {
         const auto& s = bandSliders[static_cast<size_t> (i)];
         g.drawText (BarloGE7ProAudioProcessor::kBandLabels[static_cast<size_t> (i)],
-                    s.getX() - 4, 314, s.getWidth() + 8, 20, juce::Justification::centred);
+                    s.getX() - 4, labelY, s.getWidth() + 8, 20, juce::Justification::centred);
     }
 
-    g.setColour (juce::Colour (0xff56ccff));
-    g.drawText ("LEVEL", levelSlider.getX() - 6, 314, levelSlider.getWidth() + 12, 20, juce::Justification::centred);
+    // 666 Hz Split Shelf labels
+    g.setColour (juce::Colour (0xffffb84d));
+    g.drawText ("<666", shelfLowSlider.getX() - 4, labelY, shelfLowSlider.getWidth() + 8, 20, juce::Justification::centred);
+    g.drawText ("666>", shelfHighSlider.getX() - 4, labelY, shelfHighSlider.getWidth() + 8, 20, juce::Justification::centred);
 
-    // Subtitle on cream body
+    // Level label
+    g.setColour (juce::Colour (0xff56ccff));
+    g.drawText ("LEVEL", levelSlider.getX() - 6, labelY, levelSlider.getWidth() + 12, 20, juce::Justification::centred);
+
+    // Subtitle on cream body — pure ASCII (zero encoding/font glitches on any Windows locale)
     g.setColour (juce::Colour (0xff34373c));
-    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    g.drawText ("EQUALIZER   •   GYRATOR CIRCUIT   •   OPA2134 PRO MOD",
-                18, 360, getWidth() - 36, 22, juce::Justification::centred);
+    g.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
+    g.drawText ("EQUALIZER   |   GYRATOR CIRCUIT   |   666 Hz SHELF   |   OPA2134 PRO MOD",
+                18, 372, getWidth() - 36, 22, juce::Justification::centred);
 
     // Classic Boss rubber stomp switch pad
     const auto pad = stompPadBounds.toFloat();
@@ -272,10 +316,10 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
     // Rubber pad grip lines
     g.setColour (juce::Colour (0xff23262b));
     for (float yLine = pad.getY() + 18.0f; yLine < pad.getY() + 62.0f; yLine += 8.0f)
-        g.fillRoundedRectangle (pad.getX() + 26.0f, yLine, pad.getWidth() - 52.0f, 3.0f, 1.5f);
+        g.fillRoundedRectangle (pad.getX() + 28.0f, yLine, pad.getWidth() - 56.0f, 3.0f, 1.5f);
 
     // Emblem plate inside stomp pad
-    const auto badge = juce::Rectangle<float> (pad.getX() + 26.0f, pad.getBottom() - 68.0f, pad.getWidth() - 52.0f, 48.0f);
+    const auto badge = juce::Rectangle<float> (pad.getX() + 28.0f, pad.getBottom() - 68.0f, pad.getWidth() - 56.0f, 48.0f);
     g.setColour (juce::Colour (0xff24272d));
     g.fillRoundedRectangle (badge, 6.0f);
     g.setColour (juce::Colour (0xff525760));
@@ -289,19 +333,26 @@ void BarloGE7ProAudioProcessorEditor::paint (juce::Graphics& g)
 
 void BarloGE7ProAudioProcessorEditor::resized()
 {
-    modeButton.setBounds (getWidth() - 166, 25, 76, 26);
+    modeButton.setBounds (getWidth() - 168, 25, 78, 26);
     flatButton.setBounds (getWidth() - 82, 25, 56, 26);
 
+    // Slider height = 204 px with kThumbRadius = 12 px -> exact 180 px active travel
+    // (exactly 30 px per 5 dB step across +15, +10, +5, 0, -5, -10, -15 dB)
     const int startX = 60;
-    const int sliderY = 104;
-    const int sliderH = 200;
+    const int sliderY = 108;
+    const int sliderH = 204;
     const int bandW = 44;
 
     for (int i = 0; i < BarloGE7ProAudioProcessor::kNumBands; ++i)
         bandSliders[static_cast<size_t> (i)].setBounds (startX + i * bandW, sliderY, bandW, sliderH);
 
-    levelSlider.setBounds (startX + BarloGE7ProAudioProcessor::kNumBands * bandW + 18,
-                           sliderY, 48, sliderH);
+    const int shelfStartX = startX + BarloGE7ProAudioProcessor::kNumBands * bandW + 18; // 386
+    const int shelfW = 46;
+    shelfLowSlider.setBounds (shelfStartX, sliderY, shelfW, sliderH);
+    shelfHighSlider.setBounds (shelfStartX + shelfW, sliderY, shelfW, sliderH);
 
-    stompPadBounds = juce::Rectangle<int> (28, 392, getWidth() - 56, 144);
+    const int levelX = shelfStartX + shelfW * 2 + 16; // 494
+    levelSlider.setBounds (levelX, sliderY, 48, sliderH);
+
+    stompPadBounds = juce::Rectangle<int> (28, 404, getWidth() - 56, 144);
 }

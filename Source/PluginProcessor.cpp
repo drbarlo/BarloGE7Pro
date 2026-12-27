@@ -20,9 +20,11 @@ BarloGE7ProAudioProcessor::BarloGE7ProAudioProcessor()
     for (int i = 0; i < kNumBands; ++i)
         bandParams[static_cast<size_t> (i)] = apvts.getRawParameterValue (kBandParamIDs[static_cast<size_t> (i)]);
 
-    levelParam   = apvts.getRawParameterValue ("level");
-    activeParam  = apvts.getRawParameterValue ("active");
-    proModeParam = apvts.getRawParameterValue ("proMode");
+    shelfLowParam  = apvts.getRawParameterValue ("shelfLow666");
+    shelfHighParam = apvts.getRawParameterValue ("shelfHigh666");
+    levelParam     = apvts.getRawParameterValue ("level");
+    activeParam    = apvts.getRawParameterValue ("active");
+    proModeParam   = apvts.getRawParameterValue ("proMode");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout BarloGE7ProAudioProcessor::createParameterLayout()
@@ -40,6 +42,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout BarloGE7ProAudioProcessor::c
             0.0f,
             juce::AudioParameterFloatAttributes().withLabel ("dB")));
     }
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("shelfLow666", 1),
+        "Low Shelf <666 Hz",
+        dbRange,
+        0.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")));
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("shelfHigh666", 1),
+        "High Shelf >666 Hz",
+        dbRange,
+        0.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("level", 1),
@@ -101,6 +117,12 @@ void BarloGE7ProAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
         sm.setCurrentAndTargetValue (bandParams[static_cast<size_t> (i)]->load());
     }
 
+    smoothShelfLowDb.reset (oversampledRate, 0.015);
+    smoothShelfLowDb.setCurrentAndTargetValue (shelfLowParam->load());
+
+    smoothShelfHighDb.reset (oversampledRate, 0.015);
+    smoothShelfHighDb.setCurrentAndTargetValue (shelfHighParam->load());
+
     smoothLevelGain.reset (oversampledRate, 0.015);
     smoothLevelGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levelParam->load()));
 
@@ -139,7 +161,10 @@ void BarloGE7ProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     for (int b = 0; b < kNumBands; ++b)
         smoothBandDb[static_cast<size_t> (b)].setTargetValue (bandParams[static_cast<size_t> (b)]->load());
 
+    smoothShelfLowDb.setTargetValue (shelfLowParam->load());
+    smoothShelfHighDb.setTargetValue (shelfHighParam->load());
     smoothLevelGain.setTargetValue (juce::Decibels::decibelsToGain (levelParam->load()));
+
     const bool isActive = (activeParam->load() > 0.5f);
     smoothBypassMix.setTargetValue (isActive ? 1.0f : 0.0f);
     const bool proHeadroom = (proModeParam->load() > 0.5f);
@@ -185,13 +210,15 @@ void BarloGE7ProAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             }
         }
 
-        const float lvl = smoothLevelGain.getNextValue();
+        const float shLow  = smoothShelfLowDb.getNextValue();
+        const float shHigh = smoothShelfHighDb.getNextValue();
+        const float lvl    = smoothLevelGain.getNextValue();
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
             float* ptr = osBlock.getChannelPointer (static_cast<size_t> (ch));
             ptr[s] = eqChannels[static_cast<size_t> (ch)].processSample (
-                ptr[s], wPos, wNeg, lvl, proHeadroom);
+                ptr[s], wPos, wNeg, shLow, shHigh, lvl, proHeadroom);
         }
     }
 

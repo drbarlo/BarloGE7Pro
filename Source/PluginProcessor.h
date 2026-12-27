@@ -50,11 +50,15 @@ private:
     juce::AudioProcessorValueTreeState apvts;
 
     std::array<std::atomic<float>*, kNumBands> bandParams {};
+    std::atomic<float>* shelfLowParam = nullptr;
+    std::atomic<float>* shelfHighParam = nullptr;
     std::atomic<float>* levelParam = nullptr;
     std::atomic<float>* activeParam = nullptr;
     std::atomic<float>* proModeParam = nullptr;
 
     std::array<juce::SmoothedValue<float>, kNumBands> smoothBandDb;
+    juce::SmoothedValue<float> smoothShelfLowDb;
+    juce::SmoothedValue<float> smoothShelfHighDb;
     juce::SmoothedValue<float> smoothLevelGain;
     juce::SmoothedValue<float> smoothBypassMix;
 

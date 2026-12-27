@@ -5,31 +5,95 @@
 #include <algorithm>
 
 /**
- * Boss GE-7 Active Parallel Gyrator Bridge + Analog.Man Pro Mod Stage
+ * Cytomic TPT SVF 2nd-Order Butterworth Shelf (Q = 1/sqrt(2))
  *
- * Circuit Topology:
- *   - 7 resonant RLC-emulated gyrators (100, 200, 400, 800, 1600, 3200, 6400 Hz)
- *     arranged in a Zero-Delay Feedback (ZDF) Topology-Preserving Transform (TPT)
- *     State-Variable Filter bridge around an inverting/non-inverting op-amp stage.
- *   - Naturally yields proportional-Q behavior (wide/gentle at +/-3 dB, focused at +/-15 dB)
- *     and authentic adjacent-band gyrator summing without artificial inter-band notches.
- *   - Strictly passive / unconditionally stable across all slider combinations & sample rates.
- *
- * Analog.Man Pro Mod Voicing:
- *   - Film-capacitor input DC block (~14 Hz) and subtle ultrasonic smoothing (~24 kHz)
- *     for clean, open bandwidth without stock GE-7 hiss.
- *   - Selectable OPA2134 18V Pro headroom (ultra-clean, musical ceiling) or
- *     9V Vintage rail (subtle warm op-amp soft-clipping when Level/boosts are pushed hard).
+ * Mathematically complementary pair at f0 = 666 Hz:
+ *   - Low Shelf (<666 Hz) and High Shelf (>666 Hz) are maximally flat (zero ripple).
+ *   - Equal boost/cut on both sums to a dead-flat gain shift across all frequencies.
+ *   - Opposite boost/cut creates a clean analog tilt pivoting right at 666 Hz.
+ *   - Unconditionally stable under fast real-time slider modulation.
+ */
+class TptButterworthShelf
+{
+public:
+    void prepare (double sampleRate, float centerFreqHz) noexcept
+    {
+        constexpr float kPi = 3.14159265358979323846f;
+        const float clampedFs = static_cast<float> (std::max (sampleRate, 8000.0));
+        const float clampedFc = std::min (centerFreqHz, clampedFs * 0.45f);
+        g0 = std::tan (kPi * clampedFc / clampedFs);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        ic1 = 0.0f;
+        ic2 = 0.0f;
+    }
+
+    inline float processLowShelf (float x, float gainDb) noexcept
+    {
+        constexpr float k = 1.4142135623730950488f; // 1 / Q_butterworth = sqrt(2)
+        const float A = std::pow (10.0f, gainDb * 0.025f); // 10^(dB/40)
+        const float g = g0 / std::sqrt (A);
+        const float a1 = 1.0f / (1.0f + g * (g + k));
+        const float a2 = g * a1;
+        const float a3 = g * a2;
+
+        const float m0 = 1.0f;
+        const float m1 = k * (A - 1.0f);
+        const float m2 = A * A - 1.0f;
+
+        const float v3 = x - ic2;
+        const float v1 = a1 * ic1 + a2 * v3;
+        const float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+
+        return m0 * x + m1 * v1 + m2 * v2;
+    }
+
+    inline float processHighShelf (float x, float gainDb) noexcept
+    {
+        constexpr float k = 1.4142135623730950488f; // 1 / Q_butterworth = sqrt(2)
+        const float A = std::pow (10.0f, gainDb * 0.025f); // 10^(dB/40)
+        const float g = g0 * std::sqrt (A);
+        const float a1 = 1.0f / (1.0f + g * (g + k));
+        const float a2 = g * a1;
+        const float a3 = g * a2;
+
+        const float m0 = A * A;
+        const float m1 = k * (1.0f - A) * A;
+        const float m2 = 1.0f - A * A;
+
+        const float v3 = x - ic2;
+        const float v1 = a1 * ic1 + a2 * v3;
+        const float v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2.0f * v1 - ic1;
+        ic2 = 2.0f * v2 - ic2;
+
+        return m0 * x + m1 * v1 + m2 * v2;
+    }
+
+private:
+    float g0 = 0.02f;
+    float ic1 = 0.0f;
+    float ic2 = 0.0f;
+};
+
+/**
+ * Boss GE-7 Active Parallel Gyrator Bridge + 666 Hz Split Shelf + Analog.Man Pro Mod Stage
  */
 class GyratorEQChannel
 {
 public:
     static constexpr int kNumBands = 7;
+    static constexpr float kShelfPivotHz = 666.0f;
     static constexpr std::array<float, kNumBands> kBandFreqs = {
         100.0f, 200.0f, 400.0f, 800.0f, 1600.0f, 3200.0f, 6400.0f
     };
 
-    void prepare (double sampleRate)
+    void prepare (double sampleRate) noexcept
     {
         fs = std::max (sampleRate, 8000.0);
 
@@ -53,6 +117,10 @@ public:
             gInst[static_cast<size_t> (i)] = k * a2Val;
         }
 
+        // Complementary 666 Hz Split Shelves
+        lowShelf666.prepare (fs, kShelfPivotHz);
+        highShelf666.prepare (fs, kShelfPivotHz);
+
         // Input film-cap HPF (~14 Hz) — Analog.Man Pro Mod extended low-end clarity
         const float wHp = 2.0f * kPi * 14.0f / static_cast<float> (fs);
         hpCoeff = std::exp (-wHp);
@@ -65,12 +133,14 @@ public:
         reset();
     }
 
-    void reset()
+    void reset() noexcept
     {
         ic1Pos.fill (0.0f);
         ic2Pos.fill (0.0f);
         ic1Neg.fill (0.0f);
         ic2Neg.fill (0.0f);
+        lowShelf666.reset();
+        highShelf666.reset();
         hpPrevIn = 0.0f;
         hpPrevOut = 0.0f;
         lpState = 0.0f;
@@ -79,6 +149,8 @@ public:
     inline float processSample (float input,
                                 const std::array<float, kNumBands>& wPos,
                                 const std::array<float, kNumBands>& wNeg,
+                                float lowShelfDb,
+                                float highShelfDb,
                                 float levelGain,
                                 bool proHeadroomMode) noexcept
     {
@@ -111,7 +183,7 @@ public:
             }
         }
 
-        const float y = num / denom;
+        float y = num / denom;
 
         // Update all TPT SVF gyrator integrator states
         for (int i = 0; i < kNumBands; ++i)
@@ -131,13 +203,18 @@ public:
             ic2Neg[idx] = 2.0f * v2n - ic2Neg[idx];
         }
 
-        // 3. Output Level & Op-Amp Headroom Stage
+        // 3. 666 Hz Split Butterworth Shelves (<666 Hz Low Shelf + >666 Hz High Shelf)
+        //    Always processed to keep SVF states warm (at 0 dB: m0=1, m1=0, m2=0 -> exact unity!)
+        y = lowShelf666.processLowShelf (y, lowShelfDb);
+        y = highShelf666.processHighShelf (y, highShelfDb);
+
+        // 4. Output Level & Op-Amp Headroom Stage
         float out = y * levelGain;
 
         const float ceiling = proHeadroomMode ? 3.5f : 1.45f;
         out = ceiling * std::tanh (out / ceiling);
 
-        // 4. Subtle analog output bandwidth smoothing
+        // 5. Subtle analog output bandwidth smoothing
         lpState += lpAlpha * (out - lpState);
         return lpState;
     }
@@ -155,6 +232,9 @@ private:
     std::array<float, kNumBands> ic2Pos {};
     std::array<float, kNumBands> ic1Neg {};
     std::array<float, kNumBands> ic2Neg {};
+
+    TptButterworthShelf lowShelf666;
+    TptButterworthShelf highShelf666;
 
     float hpCoeff = 0.999f;
     float hpPrevIn = 0.0f;
